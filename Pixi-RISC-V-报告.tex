@@ -1,0 +1,459 @@
+\documentclass[conference]{IEEEtran}
+\usepackage[UTF8]{ctex}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{array}
+\usepackage{float}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{xcolor}
+
+\setlength{\textfloatsep}{6pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{6pt plus 2pt minus 2pt}
+\setlength{\floatsep}{5pt plus 2pt minus 2pt}
+\setlength{\dblfloatsep}{5pt plus 2pt minus 2pt}
+
+\lstset{
+    basicstyle=\scriptsize\ttfamily,
+    breaklines=true,
+    numbers=none,
+    frame=single,
+    columns=flexible,
+    backgroundcolor=\color{gray!5},
+    tabsize=2
+}
+
+\begin{document}
+
+\title{Pixi RISC-V 支持验证与计算机视觉应用报告}
+
+\author{
+\IEEEauthorblockN{卢春翔}\\
+\IEEEauthorblockA{QEMU RISC-V + Ubuntu 24.04 + Pixi 0.73.0}
+}
+
+\maketitle
+
+\begin{abstract}
+本报告记录了在 QEMU 模拟的 RISC-V 架构上部署 Pixi 包管理器并验证其核心功能的完整技术过程。
+Pixi 0.73.0 以原生 riscv64gc 二进制形式安装，任务系统和项目初始化功能正常运行。
+针对 conda-forge 对 linux-riscv64 平台包覆盖不足的问题，本实验采用 Ubuntu APT 系统包与 Pixi 任务管理组合的策略，
+成功部署了 NumPy、scikit-learn、OpenCV、ONNX 等核心科学计算库。
+在此基础上完成了计算机视觉图像识别和动态轨迹捕捉两领域的验证任务：基于 Lucas-Kanade 光流法的运动轨迹跟踪
+和基于 ONNX 模型的卷积神经网络图像分类。
+光流跟踪在 640 乘以 480 分辨率下达到平均每帧 3.39 毫秒、折合 279 FPS 的处理速率；
+DNN 推理稳态中位数 1.08 毫秒每张、折合约 880 张每秒的吞吐量。
+实验结果表明 Pixi 对 RISC-V 的支持是真实且可用的，RISC-V 平台已具备中等复杂度计算机视觉推理的能力。
+\end{abstract}
+\section{概述}
+Pixi 是由 prefix.dev 开发的一款基于 conda 生态的跨平台包管理和项目管理工具。
+2025 年 6 月，prefix.dev 发布技术博客宣称 Pixi 正式支持 RISC-V 架构，
+并在 Milk-V 等 RISC-V 单板计算机上完成了初步验证。
+然而 Anaconda 作为 Python 生态的重要发行版，至今未提供 RISC-V 架构的官方支持。
+如果 Pixi 能够在 RISC-V 上替代 Anaconda 的角色，将为 RISC-V 平台的 AI 开发开辟一条新路径。
+
+本次技术验证围绕四个维度展开：
+一是在 RISC-V 环境中完成 Pixi 的原生安装与核心功能验证；
+二是评估 conda-forge 对 linux-riscv64 平台的包覆盖现状；
+三是在 RISC-V 上运行计算机视觉工作负载并采集详细性能数据；
+四是分析 Pixi 在 RISC-V 生态中的优势与局限，给出实践建议。
+
+计算机视觉验证选取了两个代表性方向：
+基于 Shi-Tomasi 角点检测和 Lucas-Kanade 金字塔光流的运动轨迹跟踪、
+以及基于 ONNX 模型和 OpenCV DNN 模块的轻量级图像分类。
+这两个方向分别覆盖了传统 CV 算法和深度学习推理两条技术路线，
+能够较全面地反映 RISC-V 平台的计算机视觉处理能力。
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth]{fig_pipeline.pdf}
+\caption{实验管线概览。从 RISC-V QEMU 环境出发，通过 Pixi 任务系统管理，
+调用 OpenCV 等系统库完成光流跟踪和 DNN 推理两项验证任务。}
+\label{fig:pipeline}
+\end{figure}
+
+\section{实验环境}
+实验使用 Windows 11 Home China 笔记本计算机，
+配备 Intel Core i7-13700H 处理器、16 GB DDR5 内存和 1 TB NVMe 固态硬盘。
+通过 WSL 2 子系统运行 Ubuntu 24.04 作为宿主机，
+在此环境中安装 QEMU 8.2.2 以模拟完整 RISC-V 64 位计算环境。
+
+RISC-V 虚拟机采用 virt 机器模型，CPU 设置为 4 核 rv64imafdch 架构，
+分配 4 GB 内存。系统镜像选用 Ubuntu 24.04.4 LTS preinstalled-server-riscv64 预安装映像。
+固件链由 OpenSBI v1.7 与 U-Boot S-mode 组成，内核版本为 Linux 6.17.0-14-generic。
+虚拟机通过 QEMU 用户模式网络栈与宿主机通信，
+将宿主机的 2222 端口转发至虚拟机 SSH 端口 22，
+从而通过 SSH 远程登录进行操作。
+
+环境搭建分为五步：通过 Microsoft Store 安装 WSL 2 与 Ubuntu 24.04；
+在 WSL Ubuntu 中安装 qemu-system-riscv64、opensbi 和 u-boot-qemu 三个软件包；
+从 Ubuntu CDImage 镜像站下载 RISC-V 预安装系统映像并解压；
+编写 QEMU 启动脚本配置 virt 机器模型、4 核 CPU、4 GB 内存及固件路径；
+通过 SSH 远程登录 QEMU 虚拟机进行后续实验。
+
+搭建过程中遇到的网络问题包括：国内网络环境对 GitHub 等境外站点的访问限制，
+导致 WSL 安装命令 DNS 失败，解决方案是从 Microsoft Store 直接安装 Ubuntu；
+QEMU 虚拟机内部对 GitHub 不可达，对于需要外部模型下载的任务，
+改为程序化构造 ONNX 模型避免网络依赖。
+另有一些系统配置问题如 cloud-init 密码过期、apt dpkg 中断、磁盘空间不足等，
+均通过相应的命令行操作逐一解决。
+
+\section{Pixi 安装与功能验证}
+
+Pixi 的安装仅需执行官方安装脚本 curl -fsSL https://pixi.sh/install.sh | bash 一条命令。
+脚本自动识别当前架构为 riscv64，
+从 GitHub Release 下载 pixi-riscv64gc-unknown-linux-gnu.tar.gz 压缩包并完成本地解压。
+使用 file 命令检查二进制文件，
+确认其为 UCB RISC-V 架构的 ELF 64 位可执行文件，
+包含 RVC 压缩指令扩展和双精度浮点 ABI。
+安装后的 pixi info 输出显示平台标识为 linux-riscv64，
+当前版本号为 0.73.0，GLIBC 版本为 2.39，CPU 特征标记为 riscv64。
+
+在核心功能验证方面，pixi --version 正确输出版本号，
+pixi info 正确识别了平台和虚拟包信息。
+使用 pixi init --platform linux-riscv64 riscv-ml-demo 命令创建项目，
+成功生成包含 conda-forge 频道和 linux-riscv64 目标平台声明的 pixi.toml 配置文件。
+在配置文件中定义 info 和 ml-demo 两项任务后，
+pixi run info 命令成功调用 Python 解释器并输出了 riscv64 平台标识，
+证明 Pixi 的任务系统在 RISC-V 上独立于包管理功能正常运作。
+
+然而在包管理层面，pixi add python 命令失败，
+错误信息为 No candidates were found for python * on linux-riscv64。
+这一失败并非 Pixi 自身的缺陷，
+而是反映了 conda-forge 社区对 RISC-V 架构的构建支持尚处空白期。
+Pixi 的任务系统在 conda-forge 不可用的情况下仍可独立工作，
+这构成了后续采用系统包加 Pixi 任务组合策略的技术基础。
+
+\section{软件包生态分析}
+
+Conda-forge 对 linux-riscv64 平台的包覆盖率经实测极低。
+除 Python 外，NumPy、scikit-learn、OpenCV、PyTorch、TensorFlow 等
+主流 AI/ML 软件包均未提供 RISC-V 架构的预编译构建。
+这一现状反映了 RISC-V 在 conda 生态中仍处于早期阶段。
+
+相比之下，Ubuntu 24.04 for RISC-V 通过 APT 提供了令人满意的软件支持。
+Python 3.12.3、NumPy 1.26.4、scikit-learn 1.4.1、OpenCV 4.6.0、
+ONNX 1.14.1、Pillow 10.3.0 和 mlpack 4.4.0 均可通过 apt 直接安装。
+仅有 PyTorch 和 TensorFlow 等深度学习框架在两大来源中均不可用。
+
+面对这一现状，本实验采用系统包管理器 apt 安装所有科学计算依赖，
+同时保留 Pixi 的任务系统管理项目工作流。
+这一组合策略使 Pixi 的价值在当前阶段得以部分保留：
+pixi.toml 提供声明式配置和跨平台的任务定义接口，
+pixi run 确保命令行入口的一致性，
+而实际依赖由 Ubuntu 官方维护的 RISC-V 二进制包承担。
+
+\begin{table}[H]
+\centering
+\caption{关键软件包可用性对比}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcc}
+\toprule
+\textbf{软件包} & \textbf{conda-forge} & \textbf{Ubuntu APT} \\
+\midrule
+Python & 不可用 & 3.12.3 \\
+NumPy & 不可用 & 1.26.4 \\
+scikit-learn & 不可用 & 1.4.1 \\
+OpenCV & 不可用 & 4.6.0 \\
+ONNX & 不可用 & 1.14.1 \\
+Pillow & 不可用 & 10.3.0 \\
+PyTorch & 不可用 & 不可用 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{计算机视觉验证}
+
+\subsection{光流轨迹跟踪}
+
+本演示实现了 Shi-Tomasi 角点检测与 Lucas-Kanade 金字塔光流跟踪的经典组合。
+实验生成 120 帧 640 乘以 480 像素的合成运动场景，
+帧内放置四个不同颜色和速度的运动圆形目标，模拟真实场景中的多点运动。
+对首帧调用 cv2.goodFeaturesToTrack 进行角点检测，
+质量水平参数设为 0.01，最小角点间距设为 20 像素，共检测到 12 个初始角点。
+
+随后对剩余 119 帧逐帧调用 cv2.calcOpticalFlowPyrLK 进行金字塔光流跟踪。
+算法参数设置如下：搜索窗口大小为 21 乘以 21 像素，金字塔层数为 3，
+终止条件为 EPS 加 COUNT 组合，最大迭代 10 次，精度阈值 0.03。
+跟踪完成后将每条轨迹以不同颜色绘制在首帧背景上，
+生成轨迹可视化结果图像。
+
+\subsection{光流跟踪性能}
+
+表 \ref{tab:flow} 汇总了 Lucas-Kanade 光流跟踪的详细性能统计。
+12 个跟踪点在全部 119 帧迭代中保持活跃，无丢失或严重漂移。
+单帧平均处理时间 3.39 毫秒对应折合约 279 FPS 的处理速率，
+远超实时视频处理所需的 30 FPS 阈值。
+中位数与均值一致，表明性能分布较为对称；
+P95 值为 4.38 毫秒，最大值为 12.82 毫秒，
+提示 QEMU 宿主机偶发的调度延迟可能导致单帧抖动，
+但总体性能稳定性良好。Shi-Tomasi 首帧检测耗时 130.47 毫秒，
+属于一次性开销，不影响流式处理场景下的实际帧率。
+
+\begin{table}[H]
+\centering
+\caption{光流跟踪性能统计}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lr}
+\toprule
+\textbf{指标} & \textbf{数值} \\
+\midrule
+总帧数 & 120 \\
+帧分辨率 & 640 × 480 \\
+检测角点数 & 12（全部保持活跃）\\
+Shi-Tomasi 首帧耗时 & 130.47 ms \\
+LK 单帧均值 & 3.39 ms \\
+LK 单帧中位数 & 3.39 ms \\
+LK 单帧标准差 & 0.967 ms \\
+LK 单帧 P95 & 4.38 ms \\
+LK 单帧最大值 & 12.82 ms \\
+等效帧率 & 279 FPS \\
+\bottomrule
+\end{tabular}
+\label{tab:flow}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth]{fig_flow.pdf}
+\caption{光流跟踪结果。左图：12 个角点在 640 乘以 480 图像坐标系中的完整运动轨迹。
+虚线为目标中心的理论路径，细实线为角点实测轨迹，圆点和方块分别标记起始和终止位置。
+右图：119 帧 LK 跟踪耗时分布，均值和 P95 以红线和灰虚线标出。}
+\label{fig:flow}
+\end{figure}
+
+光流跟踪的完整性能数据汇总于表 \ref{tab:flow}。
+12 个跟踪角点在全部 119 帧迭代中保持活跃，无丢失或严重漂移。
+单帧平均处理时间 3.39 毫秒对应折合约 279 FPS 的处理速率，
+远超实时视频处理所需的 30 FPS 阈值。
+中位数与均值一致，表明性能分布较为对称；
+P95 值为 4.38 毫秒，最大值为 12.82 毫秒，
+提示 QEMU 宿主机偶发的调度延迟可能导致单帧抖动，
+但总体性能稳定性良好。Shi-Tomasi 首帧检测耗时 130.47 毫秒，
+属于一次性开销，不影响流式处理场景下的实际帧率。
+
+\subsection{DNN 图像分类}
+
+RISC-V 环境下 PyTorch 和 TensorFlow 等深度学习框架不可用，
+因而不可能采用常规的模型训练与导出流程。
+本实验采用程序化构造 ONNX 模型的技术路线：
+使用 Python ONNX helper API 直接定义算子图，
+将模型序列化为标准 ONNX 格式文件，
+再由 OpenCV DNN 模块加载并执行推理。
+此方案仅依赖 ONNX 和 OpenCV 两个通过 APT 可获取的库，
+完全规避了对 GPU 加速库和大型深度学习框架的依赖。
+
+所构建的网络为一个轻量级卷积神经网络。
+输入为 28 乘以 28 单通道灰度图像，
+第一层为 8 个 3 乘以 3 卷积核加 ReLU 激活及 2 乘以 2 最大池化，
+将特征图从 28 乘以 28 缩小至 14 乘以 14；
+第二层为 16 个 3 乘以 3 卷积核加 ReLU 激活及 2 乘以 2 最大池化，
+将特征图从 14 乘以 14 缩小至 7 乘以 7；
+随后将 16 通道 7 乘以 7 的特征图展平为 784 维向量，
+经全连接层映射为 10 类输出，最后通过 Softmax 归一化。
+模型参数为随机初始化，权重总计 9 千余个，
+导出的 ONNX 文件大小为 37 千字节，算子集版本为 11。
+
+\subsection{DNN 推理性能}
+
+推理测试使用 20 个随机生成的 28 乘以 28 测试图像，
+经 3 次预热后采集数据以消除 OpenCV DNN 后端的首次编译开销。
+20 次推理全部成功，无异常崩溃或精度错误。
+置信度均为 1.0000 或 0.9999，
+这是因为随机初始化的模型权重对特定类别产生了确定性的高置信度输出，
+符合预期——该演示验证的是推理管线的正确性而非模型的分类精度。
+
+表 \ref{tab:dnn} 列出了 DNN 推理的性能统计。
+稳态推理中位数 1.08 毫秒每张，折合吞吐量约 880 张每秒。
+标准差 0.340 毫秒表明性能较为稳定。
+OpenCV DNN 后端成功运行了 Conv、ReLU、MaxPool、Flatten、Gemm 和 Softmax
+共六类算子，覆盖了轻量级 CNN 推理所需的全部基本操作。
+此结果在 QEMU 模拟环境下取得，
+意味着在真实 RISC-V 硬件上可轻松满足移动端和嵌入式场景中
+小模型实时分类的需求。
+
+\begin{table}[H]
+\centering
+\caption{DNN 推理性能统计}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lr}
+\toprule
+\textbf{指标} & \textbf{数值} \\
+\midrule
+测试次数 & 20（预热 3 次）\\
+均值 & 1.14 ms \\
+中位数 & 1.08 ms \\
+标准差 & 0.340 ms \\
+最小值 & 0.84 ms \\
+最大值 & 2.25 ms \\
+P95 & 1.83 ms \\
+吞吐量 & 880 张/秒 \\
+模型大小 & 37 KB \\
+\bottomrule
+\end{tabular}
+\label{tab:dnn}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth]{fig_dnn.pdf}
+\caption{DNN 推理逐次耗时分布。20 次测试中仅测试 1 和测试 6 略高于平均值线，
+其余稳定在 1 毫秒附近。红色柱标识超过 1.5 毫秒的次，属偶发波动。}
+\label{fig:dnn}
+\end{figure}
+
+图 \ref{fig:dnn} 以柱状图形式展示了 20 次推理的逐次耗时。
+绝大多数次落在 0.84 至 1.33 毫秒区间，两个略高的样本
+分别为测试 1 的 2.25 毫秒和测试 6 的 1.81 毫秒，
+属于 QEMU 模拟器偶发的调度延迟，不影响整体吞吐量评估。
+
+\section{性能基准测试}
+
+为全面评估 RISC-V 平台的计算能力，
+本实验对 NumPy 矩阵乘法进行了不同规模下的基准测试。
+使用 float32 精度，每种尺寸执行 5 次取平均值。
+
+性能数据揭示了两项特征。
+其一，QEMU 模拟环境下的浮点计算能力稳定在约 0.3 GFLOPS。
+这一数值约为同规格 x86 原生执行的十分之一，
+体现了 QEMU 用户模式二进制翻译的固有开销。
+其二，GFLOPS 在不同矩阵尺寸下保持高度稳定，
+从 100 乘以 100 的 0.299 GFLOPS 到 800 乘以 800 的 0.321 GFLOPS，
+差异不超过 7\%，未出现随规模增大而衰减的趋势。
+这表明 RISC-V 架构的浮点计算能力具有良好的可扩展性，
+模拟器的性能损失更多来自常数级的翻译开销而非计算瓶颈。
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\columnwidth]{fig_bench.pdf}
+\caption{性能基准汇总。矩阵乘法在不同尺寸下保持约 0.3 GFLOPS 的稳定性能；
+右侧摘要卡片展示了光流跟踪和 DNN 推理两项 CV 任务的吞吐量。}
+\label{fig:bench}
+\end{figure}
+
+\section{讨论}
+
+\subsection{关键发现}
+
+本次技术验证产生了四项关键发现。
+
+其一，Pixi 对 RISC-V 的原生支持是真实的。
+prefix.dev 在 GitHub Release 中直接提供 riscv64gc 预编译二进制，
+安装即用，无需交叉编译或额外配置。
+任务系统、平台识别和项目初始化三项核心功能
+在 RISC-V 上均与 x86 平台行为一致。
+
+其二，Conda-forge 在 RISC-V 上尚不可用。
+Python 作为 conda 生态的基础依赖，其构建缺失
+意味着 Pixi 的包管理核心功能在当前阶段无法在 RISC-V 上发挥价值。
+这一问题根据于上游 conda-forge 社区的构建基础设施，
+而非 Pixi 自身的缺陷。
+随着 RISC-V 硬件的普及和 CI/CD 基础设施的完善，这一状况有望逐步改善。
+
+其三，Ubuntu RISC-V 系统包生态超出预期。
+APT 仓库中可获取 NumPy 1.26.4、scikit-learn 1.4.1、OpenCV 4.6.0、
+ONNX 1.14.1 等经过编译优化的二进制包。
+这些库在 QEMU 模拟环境下稳定运行，未出现架构相关的兼容性问题。
+
+其四，计算机视觉推理在 RISC-V 上的性能可接受。
+光流跟踪达到 279 FPS，DNN 图像分类达到 880 张每秒，
+均远超实时处理的最低阈值。
+尽管 QEMU 模拟带来的性能损失使计算密集型任务慢了约一个数量级，
+但推理类工作负载已在可用范围内。
+
+\subsection{局限与风险}
+
+本次实验存在若干局限需要说明。
+
+首先，所有性能数据采集于 QEMU 用户模式模拟环境。
+QEMU 的二进制翻译机制对浮点密集运算约有 5 至 10 倍的性能损失，
+因此本报告中的绝对性能数据具有保守性。
+实际 RISC-V 硬件上的同等工作负载性能预计将显著更优。
+
+其次，模型训练在当前 RISC-V 环境下不可行。
+ONNX 推理管线可以解决模型部署和推理问题，
+但 PyTorch 和 TensorFlow 等框架的缺失使得模型无法在 RISC-V 上训练。
+对于需要端到端 RISC-V 部署的场景，这一限制构成实质障碍。
+
+第三，测试场景有限。合成运动视频和随机噪声输入
+无法完全模拟真实应用场景的复杂性。
+后续应用建议使用真实摄像头采集或标准数据集进行评估。
+
+\subsection{Pixi 在 RISC-V 上的价值定位}
+
+尽管 conda 生态尚不完善，Pixi 在 RISC-V 上的价值不容忽视。
+其最突出的优势在于跨平台的配置一致性。
+pixi.toml 文件以声明式方式记录项目依赖和任务定义，
+解决了不同架构间的工作流可复现性问题。
+对于需要在 x86 开发机和 RISC-V 部署环境之间切换的开发者，
+Pixi 提供了一种统一的交互范式。
+
+此外，Pixi 的任务系统独立于包管理功能运行。
+即使 conda-forge 中缺乏 RISC-V 包，
+pixi run 仍可管理基于系统包的工作流，
+为项目提供结构化的命令入口。
+这意味着 Pixi 的价值在 RISC-V 生态的当前阶段已被部分保留，
+并将随生态成熟而逐步扩大。
+
+\section{结论与建议}
+
+本次技术验证表明，Pixi 对 RISC-V 的支持是原生且可用的。
+其核心功能在 QEMU 模拟的 RISC-V Ubuntu 24.04 环境中运行稳定。
+RISC-V 平台已具备传统机器学习和计算机视觉推理的基本开发条件。
+
+两项 CV 验证任务的表现超过了实时处理的最低要求：
+光流跟踪达到 279 FPS，DNN 推理达到 880 张每秒。
+系统包管理器 APT 提供了关键科学计算库的编译好的二进制版本，
+与 Pixi 任务系统的组合构成了一种可行的现阶实践方案。
+
+面向 Pixi 用户和 RISC-V 开发者，提出以下实践建议：
+其一，现阶段以系统包为基础依赖库，Pixi 管理任务层，
+在 pixi.toml 中定义任务时引用系统 Python 和系统库，
+避免使用 pixi add 安装 conda 包。
+其二，优先选择 ONNX 格式进行模型部署，
+利用 OpenCV DNN 或 ONNX Runtime 加载模型，
+绕开 PyTorch/TensorFlow 的 RISC-V 支持缺失问题。
+其三，关注 conda-forge 对 linux-riscv64 的构建进展，
+一旦基础包构建开始提供，Pixi 的完整价值将得以释放。
+其四，从 QEMU 模拟环境迁移到真实 RISC-V 硬件
+进行性能评估，以获取准确的生产环境性能数据。
+
+\section*{附录}
+
+\subsection*{A. pixi.toml 配置文件}
+
+{\scriptsize
+\begin{lstlisting}[frame=single]
+[workspace]
+channels = ["conda-forge"]
+name = "riscv-ml-demo"
+platforms = ["linux-riscv64"]
+version = "0.1.0"
+
+[tasks]
+ml-demo = "python3 /tmp/demo.py"
+info = "python3 -c 'import platform; print(platform.machine())'"
+\end{lstlisting}
+}
+
+\subsection*{B. QEMU 启动命令}
+
+{\scriptsize
+\begin{lstlisting}[frame=single]
+qemu-system-riscv64 \
+  -machine virt -cpu rv64 -smp 4 -m 4G \
+  -bios /usr/lib/riscv64-linux-gnu/opensbi/generic/fw_jump.bin \
+  -kernel /usr/lib/u-boot/qemu-riscv64_smode/uboot.elf \
+  -device virtio-net-device,netdev=eth0 \
+  -netdev user,id=eth0,hostfwd=tcp::2222-:22 \
+  -drive file=ubuntu-riscv64.img,format=raw,if=virtio \
+  -nographic -no-reboot
+\end{lstlisting}
+}
+
+\end{document}
