@@ -255,7 +255,7 @@ sudo apt install -y python3 python3-pip python3-numpy \
 ### 3. Clone this repository
 
 ```bash
-git clone https://github.com/echobird233/pixi-riscv.git
+git clone https://github.com/echobird233/pixi-riscv-vision-validation.git
 cd pixi-riscv
 ```
 
