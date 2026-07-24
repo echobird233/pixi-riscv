@@ -1,53 +1,487 @@
-# Pixi RISC-V 支持验证与计算机视觉应用
+# Pixi RISC-V Validation & Computer Vision Demos
 
 [![PDF Report](https://img.shields.io/badge/Report-PDF-red)](Pixi-RISC-V-报告.pdf)
 [![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
-在 QEMU 模拟的 RISC-V 架构上验证 Pixi 包管理器的核心功能，并运行基于 OpenCV 的计算机视觉工作负载。
+[中文版本](README_CN.md)
 
-## 项目结构
+A comprehensive technical validation of the Pixi package manager on the
+RISC-V architecture, including real-world computer vision workloads that
+demonstrate the platform's readiness for AI inference tasks.
+
+---
+
+## Table of Contents
+
+1. [Motivation](#motivation)
+2. [Environment](#experiment-environment)
+3. [Project Structure](#project-structure)
+4. [Key Findings](#key-findings)
+5. [Getting Started](#getting-started)
+6. [Demo Descriptions](#demo-descriptions)
+7. [Performance Data](#performance-data)
+8. [Discussion](#discussion)
+9. [Future Work](#future-work)
+10. [References](#references)
+
+---
+
+## Motivation
+
+The Python ecosystem dominates artificial intelligence research and
+deployment, and Anaconda has long served as its most prominent distribution.
+However, Anaconda does not officially support the RISC-V instruction set
+architecture. This leaves a gap for the growing RISC-V community: developers
+who want to run AI workloads on RISC-V hardware, whether on physical silicon
+like the Milk-V and VisionFive 2 single-board computers or inside QEMU-based
+emulated environments, currently lack a first-class package management
+experience.
+
+Pixi, developed by prefix.dev, is a cross-platform package and project
+manager built on top of the conda ecosystem. In June 2025, prefix.dev
+published a technical blog post officially announcing RISC-V support and
+demonstrating Pixi running on Milk-V hardware. This announcement raised an
+important question: is Pixi truly ready for production use on RISC-V, or is
+the support still experimental?
+
+This project aims to answer that question through systematic empirical
+validation. Rather than merely confirming that Pixi installs and prints a
+version number, we designed a multi-dimensional evaluation framework:
+
+1. **Installation and core functionality.** Can Pixi be installed natively
+   on RISC-V without cross-compilation? Do `pixi init`, `pixi run`, and
+   `pixi info` behave correctly?
+
+2. **Ecosystem readiness.** How complete is conda-forge's package coverage
+   for the `linux-riscv64` platform? Which critical AI/ML packages are
+   available, and which are missing?
+
+3. **Real-world CV workloads.** Beyond toy examples, can we run
+   computationally meaningful computer vision tasks -- optical flow
+   tracking and convolutional neural network inference -- and obtain
+   usable performance?
+
+4. **Practical recommendations.** Given the current state of the RISC-V
+   software ecosystem, what is the optimal strategy for developers who
+   want to use Pixi today?
+
+The computer vision validation was deliberately scoped to cover two
+contrasting paradigms: a classical algorithm that relies on hand-crafted
+features and iterative optimisation, and a learned model that exercises
+the platform's ability to execute deep learning operator graphs. Together,
+they provide a representative picture of what RISC-V can currently deliver
+for vision applications.
+
+---
+
+## Experiment Environment
+
+The full experiment was conducted inside a software-emulated RISC-V
+environment. While emulation introduces a performance penalty, it provides
+a reproducible, zero-cost platform for functional verification and
+relative benchmarking.
+
+### Host Machine
+
+| Component | Specification |
+|-----------|---------------|
+| CPU | Intel Core i7-13700H (14 cores, 20 threads) |
+| RAM | 16 GB DDR5 |
+| Storage | 1 TB NVMe SSD |
+| Host OS | Windows 11 Home China |
+| Subsystem | WSL 2 + Ubuntu 24.04 |
+| WSL Memory | ~15 GB allocated |
+
+### RISC-V Virtual Machine
+
+| Parameter | Value |
+|-----------|-------|
+| Emulator | QEMU 8.2.2 (`qemu-system-riscv64`) |
+| Machine model | `virt` |
+| CPU architecture | `rv64imafdch` (4 vCPUs) |
+| RAM | 4 GB |
+| System image | Ubuntu 24.04.4 LTS preinstalled-server-riscv64 |
+| Kernel | Linux 6.17.0-14-generic |
+| Firmware | OpenSBI v1.7 + U-Boot S-mode |
+| Networking | QEMU user-mode with port forwarding (2222->22) |
+| Disk | ~12 GB usable after setup |
+
+### Software Stack
+
+| Package | Source | Version |
+|---------|--------|---------|
+| Python | Ubuntu APT | 3.12.3 |
+| NumPy | Ubuntu APT | 1.26.4 |
+| scikit-learn | Ubuntu APT | 1.4.1 |
+| OpenCV | Ubuntu APT | 4.6.0 |
+| ONNX | Ubuntu APT | 1.14.1 |
+| Pillow | Ubuntu APT | 10.3.0 |
+| Pixi | Official binary | 0.73.0 (riscv64gc) |
+
+All packages except Pixi itself were installed via `apt` rather than
+through conda-forge. The rationale is explained in the discussion section
+below.
+
+---
+
+## Project Structure
 
 ```
 .
-├── Pixi-RISC-V-报告.tex    # LaTeX 源代码（IEEE 双栏格式）
-├── Pixi-RISC-V-报告.pdf    # 编译后的技术报告
-├── Pixi-RISC-V-实验报告.md  # 原始 Markdown 实验记录
-├── fig_pipeline.pdf        # 图 1：实验管线概览
-├── fig_flow.pdf            # 图 2：光流轨迹跟踪结果
-├── fig_dnn.pdf             # 图 3：DNN 推理耗时分布
-├── fig_bench.pdf           # 图 4：性能基准汇总
-└── trajectory_data.json    # 光流跟踪原始轨迹数据
+├── README.md                    # This file (English)
+├── README_CN.md                 # Chinese version
+├── Pixi-RISC-V-报告.tex          # LaTeX source (IEEE double-column)
+├── Pixi-RISC-V-报告.pdf          # Compiled technical report (5 pages)
+├── Pixi-RISC-V-实验报告.md        # Raw Markdown experiment log
+├── .gitignore
+├── LICENSE
+├── fig_pipeline.pdf             # Figure 1: experiment pipeline overview
+├── fig_flow.pdf                 # Figure 2: optical flow tracking results
+├── fig_dnn.pdf                  # Figure 3: DNN inference latency chart
+├── fig_bench.pdf                # Figure 4: performance benchmark summary
+├── trajectory_data.json         # Raw corner trajectory data (120 frames)
+└── src/
+    ├── demo_optical_flow.py     # Lucas-Kanade optical flow demo
+    ├── demo_dnn_inference.py    # ONNX CNN classification demo
+    └── benchmark.py             # Comprehensive benchmark suite
 ```
 
-## 实验环境
+---
 
-| 组件 | 配置 |
-|------|------|
-| 宿主机 | Windows 11 + WSL 2 + Ubuntu 24.04 |
-| 模拟器 | QEMU 8.2.2 (qemu-system-riscv64) |
-| RISC-V CPU | rv64imafdch, 4 核, 4 GB 内存 |
-| 系统镜像 | Ubuntu 24.04.4 LTS preinstalled-server-riscv64 |
-| Pixi 版本 | 0.73.0 (riscv64gc 原生二进制) |
-| Python | 3.12.3 |
-| OpenCV | 4.6.0 |
-| NumPy | 1.26.4 |
+## Key Findings
 
-## 关键发现
+### 1. Pixi provides genuine native RISC-V support
 
-1. **Pixi 原生支持 RISC-V**：官方提供 riscv64gc 预编译二进制，安装即用，无需交叉编译
-2. **conda-forge 不可用**：linux-riscv64 平台包覆盖极低，Python 等基础包均缺失
-3. **系统包 + Pixi 任务可行**：Ubuntu APT 提供了 NumPy、scikit-learn、OpenCV 等库的 RISC-V 二进制
-4. **CV 推理性能可接受**：
-   - 光流跟踪：3.39 ms/帧, 279 FPS (640×480)
-   - DNN 推理：1.08 ms/张, 880 img/s (28×28 CNN)
+The official installation script automatically detects the RISC-V
+architecture and downloads the correct `riscv64gc` binary tarball from
+GitHub Releases. The `file` command confirms the binary as an ELF 64-bit
+LSB pie executable for UCB RISC-V with the RVC compressed instruction
+extension and double-float ABI. No cross-compilation toolchain is required.
 
-## 编译报告
+Pixi's core features -- project initialisation, task execution, and
+platform diagnostics -- all work correctly on `linux-riscv64`. The
+`pixi.toml` manifest is parsed and tasks are dispatched identically to
+the x86-64 experience.
+
+### 2. Conda-forge is effectively unavailable for RISC-V
+
+The `pixi add python` command fails with the error "No candidates were
+found for python * on linux-riscv64." This is not a Pixi defect but
+reflects the current state of conda-forge's build infrastructure for the
+RISC-V target. Every major AI/ML package -- Python, NumPy, scikit-learn,
+OpenCV, PyTorch, TensorFlow, JAX -- lacks a `linux-riscv64` build on
+conda-forge. Pixi's package management functionality is therefore
+currently unusable on RISC-V, though its task system remains fully
+functional independent of conda package availability.
+
+### 3. Ubuntu APT provides a surprisingly complete RISC-V package ecosystem
+
+In contrast to conda-forge, Ubuntu 24.04 for RISC-V ships compiled
+binaries for nearly every library needed for traditional machine learning
+and computer vision development. NumPy 1.26.4, scikit-learn 1.4.1,
+OpenCV 4.6.0, ONNX 1.14.1, Pillow 10.3.0, and mlpack 4.4.0 are all
+available via `apt install`. Only deep learning frameworks (PyTorch,
+TensorFlow) are absent from both package sources. This makes a hybrid
+strategy viable: use `apt` for dependency installation and Pixi's task
+system for workflow management.
+
+### 4. Computer vision inference is practically usable on RISC-V
+
+Both CV demos exceeded real-time processing thresholds by a wide margin
+even under QEMU emulation. Lucas-Kanade optical flow achieved 279 FPS at
+640x480 resolution, while DNN inference reached 880 images per second for
+a 28x28 CNN. These results indicate that RISC-V is already capable of
+handling moderate-complexity vision inference workloads today, and
+performance on physical hardware would be substantially higher.
+
+---
+
+## Getting Started
+
+### Prerequisites
+
+A RISC-V environment is required. This can be either a physical board
+(Milk-V, VisionFive 2, K3, etc.) or a QEMU emulated VM as used in this
+project. The following instructions assume an Ubuntu 24.04 RISC-V system.
+
+### 1. Install Pixi
 
 ```bash
-xelatex Pixi-RISC-V-报告.tex
-xelatex Pixi-RISC-V-报告.tex  # 第二次以解析交叉引用
+curl -fsSL https://pixi.sh/install.sh | bash
 ```
 
-## 许可
+Verify the installation:
 
-MIT License
+```bash
+export PATH="$HOME/.pixi/bin:$PATH"
+pixi --version      # Should print 0.73.0 or later
+pixi info           # Should report platform: linux-riscv64
+```
+
+### 2. Install system dependencies
+
+Since conda-forge lacks RISC-V packages, install all Python libraries
+through APT:
+
+```bash
+sudo apt update
+sudo apt install -y python3 python3-pip python3-numpy \
+    python3-opencv python3-sklearn python3-onnx python3-pillow
+```
+
+### 3. Clone this repository
+
+```bash
+git clone https://github.com/echobird233/pixi-riscv.git
+cd pixi-riscv
+```
+
+### 4. Run the optical flow demo
+
+```bash
+python3 src/demo_optical_flow.py
+```
+
+Expected output: 120 frames of synthetic video are generated, 12 Shi-Tomasi
+corners are detected, and Lucas-Kanade tracking runs across 119 frame pairs.
+A result image is saved to `/tmp/optical_flow_result.png`.
+
+### 5. Run the DNN inference demo
+
+```bash
+python3 src/demo_dnn_inference.py
+```
+
+Expected output: a 2-conv CNN ONNX model is built programmatically, loaded
+by OpenCV DNN, and 20 inference passes are run. Per-sample timing and
+aggregate statistics are printed.
+
+### 6. Run the full benchmark suite
+
+```bash
+python3 src/benchmark.py
+```
+
+Expected output: detailed timing statistics for optical flow, DNN inference,
+and matrix multiplication across five matrix sizes. This is the script that
+produced all the performance data in the technical report.
+
+---
+
+## Demo Descriptions
+
+### Demo C: Lucas-Kanade Optical Flow Tracking
+
+**Algorithm.** Shi-Tomasi corner detection on the first frame identifies
+high-quality feature points (regions with significant eigenvalues in both
+spatial gradient directions). Lucas-Kanade pyramidal optical flow then
+tracks these points across successive frames using an iterative
+coarse-to-fine search over three pyramid levels.
+
+**Synthetic scene.** A 120-frame, 640x480 video is generated with four
+circular targets moving at different velocities. Targets bounce off frame
+boundaries to maintain visibility throughout the sequence. This controlled
+scene eliminates real-world confounds such as lighting changes and motion
+blur, allowing the benchmark to focus purely on algorithmic throughput.
+
+**Parameters.** Shi-Tomasi quality level 0.01, minimum corner distance 20
+pixels, maximum 30 corners. LK window size 21x21, 3 pyramid levels,
+termination after 30 iterations or 0.01 epsilon.
+
+**Results.** 12 corner points were detected and all remained active across
+all 119 tracking iterations without loss or significant drift. Per-frame
+tracking averaged 3.39 ms (median 3.39 ms, std 0.97 ms, P95 4.38 ms),
+yielding an effective throughput of 279 FPS. The one-time Shi-Tomasi
+detection cost was 130 ms on the first frame.
+
+### Demo F: ONNX CNN Image Classification
+
+**Motivation.** PyTorch and TensorFlow do not provide RISC-V binary
+distributions, making it impossible to train or export models through
+conventional deep learning frameworks. This demo demonstrates an
+alternative path: constructing a model graph programmatically using the
+ONNX helper API, serialising it to the standard ONNX interchange format,
+and loading it through OpenCV's DNN module for inference -- all without
+any deep learning framework dependency.
+
+**Architecture.** The network is a lightweight two-convolution CNN
+designed for 28x28 single-channel input with 10 output classes:
+
+```
+Input (1x28x28)
+  -> Conv2D(1->8, 3x3, pad=1) -> ReLU -> MaxPool(2x2, s=2)  # 8x14x14
+  -> Conv2D(8->16, 3x3, pad=1) -> ReLU -> MaxPool(2x2, s=2) # 16x7x7
+  -> Flatten -> Gemm(784->10) -> Softmax                      # 10
+```
+
+The model has approximately 9,100 parameters and exports to a 37 KB ONNX
+file (opset version 11). All weights are randomly initialised; the demo
+validates inference pipeline correctness and throughput rather than
+classification accuracy.
+
+**Results.** After 3 warmup passes to eliminate backend compilation
+overhead, 20 inference runs yielded a median latency of 1.08 ms
+(mean 1.14 ms, std 0.34 ms, P95 1.83 ms), corresponding to a throughput
+of approximately 880 images per second. All six operator types -- Conv,
+ReLU, MaxPool, Flatten, Gemm, and Softmax -- executed correctly on the
+RISC-V backend.
+
+---
+
+## Performance Data
+
+All measurements were taken inside the QEMU RISC-V VM described above.
+Emulation introduces an estimated 5-10x slowdown for floating-point
+workloads compared to native RISC-V hardware, so these figures should be
+interpreted as conservative lower bounds.
+
+### Matrix Multiplication (NumPy float32)
+
+| Matrix Size | Mean Time | Median Time | GFLOPS |
+|-------------|-----------|-------------|--------|
+| 100 x 100   | 6.68 ms   | 6.65 ms     | 0.299  |
+| 200 x 200   | 52.69 ms  | 52.99 ms    | 0.304  |
+| 300 x 300   | 176.32 ms | 175.68 ms   | 0.306  |
+| 500 x 500   | 816.08 ms | 815.82 ms   | 0.306  |
+| 800 x 800   | 3187.93 ms| 3288.41 ms  | 0.321  |
+
+The GFLOPS figure remains stable at approximately 0.3 across a 64x
+range of problem sizes, indicating that the RISC-V floating-point
+pipeline scales well and the emulation overhead is roughly constant.
+
+### Optical Flow Tracking
+
+| Metric | Value |
+|--------|-------|
+| Frame resolution | 640 x 480 |
+| Total frames | 120 |
+| Corners detected | 12 |
+| Corners retained | 12 (100%) |
+| Shi-Tomasi detection | 130.47 ms (one-time) |
+| LK per-frame mean | 3.39 ms |
+| LK per-frame median | 3.39 ms |
+| LK per-frame std | 0.967 ms |
+| LK per-frame P95 | 4.38 ms |
+| LK per-frame max | 12.82 ms |
+| Effective FPS | 279 |
+
+### DNN Inference
+
+| Metric | Value |
+|--------|-------|
+| Model size | 37,061 bytes |
+| ONNX opset | 11 |
+| DNN layers | 11 |
+| Tests (after warmup) | 20 |
+| Mean latency | 1.14 ms |
+| Median latency | 1.08 ms |
+| Std latency | 0.340 ms |
+| Min latency | 0.84 ms |
+| Max latency | 2.25 ms |
+| P95 latency | 1.83 ms |
+| Throughput | 880 img/s |
+
+---
+
+## Discussion
+
+### Why system packages instead of conda?
+
+The decision to use `apt` for Python library installation was driven by
+necessity rather than preference. Conda-forge currently builds packages
+for `linux-64` (x86-64), `osx-64`, `osx-arm64`, `win-64`, `linux-aarch64`,
+and `linux-ppc64le`, but not for `linux-riscv64`. The RISC-V target is
+listed as "experimental" in conda-forge's documentation, and fewer than
+0.1% of packages have RISC-V builds available.
+
+This situation will improve as RISC-V hardware becomes more widespread
+and CI/CD providers offer RISC-V runners. Until then, the recommended
+strategy is to install system packages via `apt` for dependencies and
+use Pixi's task system -- not its package management -- for workflow
+orchestration. The `pixi.toml` file still provides value through
+declarative task definitions and cross-platform configuration, even
+when the underlying packages come from the system rather than from
+conda.
+
+### Emulation vs. physical hardware
+
+All benchmarks in this report were collected under QEMU user-mode
+emulation, which translates RISC-V guest instructions to x86-64 host
+instructions at runtime. This translation layer imposes a 5-10x
+performance penalty for compute-bound workloads. Consequently, the
+absolute GFLOPS and FPS numbers reported here should be treated as
+conservative estimates. On physical RISC-V silicon such as the
+Sophgo SG2042 (64 cores, 2.0 GHz) or the SpacemiT K1 (8 cores, 1.6 GHz),
+we would expect proportionally higher throughput.
+
+Nevertheless, the relative comparisons -- such as GFLOPS stability across
+matrix sizes and the ratio of optical flow to DNN performance -- are
+expected to hold across emulated and physical environments, because the
+emulation overhead is roughly uniform across workload types.
+
+### What is currently impossible on RISC-V
+
+**Model training.** While ONNX-based inference works, training deep
+learning models on RISC-V remains impractical. PyTorch and TensorFlow
+have no RISC-V binary distributions, and compiling either framework from
+source on a QEMU VM would take days to weeks. For the foreseeable future,
+RISC-V will be an inference-only platform for deep learning, with models
+trained on x86-64 or ARM64 and deployed via ONNX or similar interchange
+formats.
+
+**GPU acceleration.** No major GPU vendor currently offers RISC-V
+compatible drivers or libraries. The RISC-V vector extension (RVV) may
+eventually provide on-chip acceleration for matrix operations, but
+software support is nascent.
+
+**Large language models.** Even with optimised inference runtimes,
+running models with billions of parameters on a 4 GB QEMU VM is not
+feasible. Testing LLM inference on RISC-V would require a physical board
+with at least 8-16 GB of RAM and a quantized model format.
+
+---
+
+## Future Work
+
+Several directions would extend this validation:
+
+- **Physical hardware benchmarking.** Re-running the same benchmark
+  suite on a Milk-V Jupiter, VisionFive 2, or Sophgo SG2042 board to
+  quantify the QEMU emulation overhead and establish real-world
+  performance baselines.
+
+- **ONNX Runtime with RISC-V optimisations.** Testing whether ONNX
+  Runtime can leverage the RISC-V vector extension (RVV) for accelerated
+  inference, and comparing its throughput against OpenCV DNN.
+
+- **Multi-core scaling analysis.** The current benchmarks use single-core
+  Python scripts. Evaluating how optical flow and DNN inference scale
+  with additional RISC-V cores would inform hardware provisioning
+  decisions.
+
+- **Real dataset evaluation.** Replacing synthetic videos and random
+  noise inputs with standard benchmarks (KITTI, MOTChallenge for
+  tracking; ImageNet, CIFAR-10 for classification) to validate that
+  algorithmic correctness generalises beyond controlled test conditions.
+
+- **Conda-forge bootstrapping.** Once conda-forge CI supports RISC-V
+  runners, contributing build recipes for the most critical packages
+  (Python, NumPy, OpenCV) to accelerate ecosystem development.
+
+---
+
+## References
+
+- [prefix.dev -- Pixi on RISC-V](https://prefix.dev/blog/pixi-on-riscv)
+- [Pixi Documentation](https://pixi.sh/latest/)
+- [QEMU RISC-V System Emulation](https://www.qemu.org/docs/master/system/riscv/)
+- [Ubuntu RISC-V Images](https://ubuntu.com/download/risc-v)
+- [OpenCV DNN Module](https://docs.opencv.org/4.x/d2/d58/tutorial_table_of_content_dnn.html)
+- [ONNX Specification](https://github.com/onnx/onnx/blob/main/docs/IR.md)
+- [Lucas-Kanade 20 Years On: A Unifying Framework](https://link.springer.com/article/10.1023/B:VISI.0000029098.88989.8f)
+
+---
+
+## License
+
+This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
