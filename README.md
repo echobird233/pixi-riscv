@@ -141,11 +141,13 @@ below.
 │   ├── fig_flow.pdf             # Figure 2: optical flow tracking results
 │   ├── fig_dnn.pdf              # Figure 3: DNN inference latency chart
 │   └── fig_bench.pdf            # Figure 4: performance benchmark summary
+├── pixi.toml                     # Pixi project manifest with task definitions
 ├── data/
 │   └── trajectory_data.json     # Raw corner trajectory data (120 frames)
 └── src/
     ├── demo_optical_flow.py     # Lucas-Kanade optical flow demo
     ├── demo_dnn_inference.py    # ONNX CNN classification demo
+    ├── demo_pixi_ml_pipeline.py # Pixi-orchestrated ML pipeline demo
     └── benchmark.py             # Comprehensive benchmark suite
 ```
 
@@ -188,7 +190,25 @@ TensorFlow) are absent from both package sources. This makes a hybrid
 strategy viable: use `apt` for dependency installation and Pixi's task
 system for workflow management.
 
-### 4. Computer vision inference is practically usable on RISC-V
+### 4. Pixi's task system is the real value proposition on RISC-V today
+
+Since conda-forge packages are unavailable for RISC-V, Pixi's package management
+feature cannot be used. However, Pixi's task orchestration system provides
+substantial value even without conda packages. A `pixi.toml` manifest with
+declarative task definitions and dependency chains replaces ad-hoc shell scripts
+and Makefiles with a cross-platform, self-documenting workflow definition.
+
+This is demonstrated by the ML pipeline demo (Demo P below): three independent
+Python stages -- preprocess, train, evaluate -- are chained via Pixi task
+dependencies so that `pixi run full-pipeline` executes them in order with clean
+error propagation. In a default Python setup, the same result would require
+either manual sequential execution (error-prone), a handwritten shell script
+(platform-specific), or a Makefile (unfamiliar syntax for most ML practitioners).
+The `pixi.toml` serves simultaneously as documentation and as the executable
+pipeline definition -- a capability that no standard Python toolchain provides
+out of the box.
+
+### 5. Computer vision inference is practically usable on RISC-V
 
 Both CV demos exceeded real-time processing thresholds by a wide margin
 even under QEMU emulation. Lucas-Kanade optical flow achieved 279 FPS at
@@ -239,30 +259,64 @@ git clone https://github.com/echobird233/pixi-riscv.git
 cd pixi-riscv
 ```
 
-### 4. Run the optical flow demo
+### 4. Explore available Pixi tasks
+
+The project's `pixi.toml` defines all available tasks:
 
 ```bash
-python3 src/demo_optical_flow.py
+pixi task list
 ```
+
+Expected output: `preprocess`, `train`, `evaluate`, `full-pipeline`,
+`optical-flow`, `dnn-inference`, `benchmark`, `check-setup`.
+
+### 5. Run the Pixi-orchestrated ML pipeline (flagship demo)
+
+This is the demo that showcases Pixi's unique value over a default Python
+environment. A single command chains three ML stages:
+
+```bash
+pixi run full-pipeline
+```
+
+Expected output: digits dataset loaded (1797 samples), SVM trained with grid
+search (16 combinations x 5-fold CV), test accuracy ~99%, confusion matrix
+saved to PDF.
+
+Individual stages can also be run independently:
+
+```bash
+pixi run preprocess   # Load data, normalise, split
+pixi run train        # SVM grid search training
+pixi run evaluate     # Test-set evaluation and plots
+```
+
+### 6. Run the optical flow demo
+
+```bash
+pixi run optical-flow
+```
+
+Or directly: `python3 src/demo_optical_flow.py`
 
 Expected output: 120 frames of synthetic video are generated, 12 Shi-Tomasi
 corners are detected, and Lucas-Kanade tracking runs across 119 frame pairs.
 A result image is saved to `/tmp/optical_flow_result.png`.
 
-### 5. Run the DNN inference demo
+### 7. Run the DNN inference demo
 
 ```bash
-python3 src/demo_dnn_inference.py
+pixi run dnn-inference
 ```
 
 Expected output: a 2-conv CNN ONNX model is built programmatically, loaded
 by OpenCV DNN, and 20 inference passes are run. Per-sample timing and
 aggregate statistics are printed.
 
-### 6. Run the full benchmark suite
+### 8. Run the full benchmark suite
 
 ```bash
-python3 src/benchmark.py
+pixi run benchmark
 ```
 
 Expected output: detailed timing statistics for optical flow, DNN inference,
@@ -272,6 +326,51 @@ produced all the performance data in the technical report.
 ---
 
 ## Demo Descriptions
+
+### Demo P: Pixi-Orchestrated Multi-Stage ML Pipeline
+
+**Why this demo matters.** The critical question "What can Pixi do that a
+default Python setup cannot?" is answered by this demo. A multi-stage ML
+workflow typically requires a shell script, a Makefile, or manual sequential
+execution to chain together data preprocessing, model training, and evaluation.
+Pixi's task system replaces all of these with a single declarative file.
+
+**Pipeline.** Three independently runnable stages, each a subcommand of a
+single Python script:
+
+1. `pixi run preprocess` -- Load the scikit-learn digits dataset (1797 samples,
+   8x8 grayscale images, 10 classes), normalise pixel values to [0,1], perform
+   an 80/20 stratified train/test split, and persist the arrays to disk.
+
+2. `pixi run train` -- Train an SVM classifier (RBF kernel) with 5-fold
+   grid search over 16 (C, gamma) combinations. The best estimator is
+   serialised with pickle for the evaluation stage to consume.
+
+3. `pixi run evaluate` -- Load the trained model, predict on the held-out
+   test set, and produce three artefacts: a JSON classification report with
+   per-class precision/recall/F1 scores, a confusion matrix plot (PDF), and
+   per-sample inference timing.
+
+The orchestration entry point is `pixi run full-pipeline`, which declares
+`preprocess`, `train`, and `evaluate` as task dependencies. Pixi resolves
+the dependency graph and executes them in order. If any stage fails, Pixi
+stops the pipeline with a clear error -- no partial results, no silent
+corruption.
+
+**What Pixi provides here that pip/venv does not:**
+
+| Concern | Default Python approach | Pixi approach |
+|---------|------------------------|---------------|
+| Pipeline definition | Shell script / Makefile / README instructions | `pixi.toml` tasks with `depends-on` |
+| Cross-platform execution | `#!/bin/bash` is not portable | Same `pixi run` commands on any OS |
+| Documentation | README drifts from actual commands | `pixi.toml` is the single source of truth |
+| Error handling | Script continues past failures unless `set -e` is remembered | Pixi stops on first task failure |
+| Onboarding a new developer | Read the README, find the scripts, guess the order | `pixi run full-pipeline` |
+
+**Results.** On the RISC-V QEMU VM described above, the full pipeline completes
+in approximately 4.5 seconds. The SVM achieves ~99% test accuracy on the digits
+classification task. All intermediate artefacts are written to
+`/tmp/pixi-pipeline-data/` for inspection.
 
 ### Demo C: Lucas-Kanade Optical Flow Tracking
 

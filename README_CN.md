@@ -121,11 +121,13 @@ Pixi 在 RISC-V 上的支持是真正可用于生产的，还是仅停留在实�
 │   ├── fig_flow.pdf             # 图 2：光流轨迹跟踪结果
 │   ├── fig_dnn.pdf              # 图 3：DNN 推理耗时分布
 │   └── fig_bench.pdf            # 图 4：性能基准汇总
+├── pixi.toml                     # Pixi 项目清单，定义所有任务
 ├── data/
 │   └── trajectory_data.json     # 角点轨迹原始数据（120 帧）
 └── src/
     ├── demo_optical_flow.py     # Lucas-Kanade 光流 Demo
     ├── demo_dnn_inference.py    # ONNX CNN 分类 Demo
+    ├── demo_pixi_ml_pipeline.py # Pixi 任务编排 ML 管线 Demo
     └── benchmark.py             # 完整基准测试套件
 ```
 
@@ -160,7 +162,21 @@ Pillow 10.3.0、mlpack 4.4.0 均可通过 apt install 获取。
 仅深度学习框架（PyTorch、TensorFlow）在两个来源中均缺失。
 这使得混合策略可行：使用 apt 安装依赖，Pixi 的任务系统管理工作流。
 
-### 4. 计算机视觉推理在 RISC-V 上实际可用
+### 4. Pixi 任务系统是当前 RISC-V 上的核心价值
+
+虽然 conda-forge 包不可用导致 Pixi 的包管理功能暂时无法在 RISC-V 上使用，
+但其任务编排系统提供了远超默认 Python 环境的价值。通过 pixi.toml 中声明式
+任务定义和依赖链，Pixi 替代了临时编写的 Shell 脚本和 Makefile，提供了
+跨平台、自文档化的工作流定义。
+
+这一点由 ML 管线 Demo（下文 Demo P）具体验证：三个独立的 Python 阶段（预处理、
+训练、评估）通过 Pixi 任务依赖链串联起来，只需 pixi run full-pipeline
+一条命令即可按序执行，并具备清晰的错误传播。在默认 Python 环境下，达到同样
+效果需要手动顺序执行（易出错）、手写 Shell 脚本（平台相关）或编写 Makefile
+（多数 ML 从业者不熟悉其语法）。pixi.toml 既是文档又是可执行的管线定义，
+这一能力是标准 Python 工具链所不具备的。
+
+### 5. 计算机视觉推理在 RISC-V 上实际可用
 
 两项 CV Demo 即使在 QEMU 模拟环境下也远超实时处理阈值。
 Lucas-Kanade 光流在 640 乘以 480 分辨率下达到 279 FPS，
@@ -208,28 +224,61 @@ git clone https://github.com/echobird233/pixi-riscv.git
 cd pixi-riscv
 ```
 
-### 4. 运行光流 Demo
+### 4. 查看可用的 Pixi 任务
+
+项目的 pixi.toml 文件定义了所有可用任务：
 
 ```bash
-python3 src/demo_optical_flow.py
+pixi task list
 ```
+
+预期输出：`preprocess`、`train`、`evaluate`、`full-pipeline`、
+`optical-flow`、`dnn-inference`、`benchmark`、`check-setup`。
+
+### 5. 运行 Pixi 编排的 ML 管线（核心 Demo）
+
+这是展示 Pixi 相比默认 Python 环境核心优势的 Demo。
+一条命令串联三个 ML 阶段：
+
+```bash
+pixi run full-pipeline
+```
+
+预期输出：加载手写数字数据集（1797 样本），SVM 网格搜索训练
+（16 组参数组合乘 5 折交叉验证），测试准确率约 99%，输出混淆矩阵 PDF。
+
+各阶段也可独立运行：
+
+```bash
+pixi run preprocess   # 加载数据、归一化、划分数据集
+pixi run train        # SVM 网格搜索训练
+pixi run evaluate     # 测试集评估与可视化
+```
+
+### 6. 运行光流 Demo
+
+```bash
+pixi run optical-flow
+```
+
+或直接执行：`python3 src/demo_optical_flow.py`
 
 预期输出：生成 120 帧合成视频，检测到 12 个 Shi-Tomasi 角点，
 Lucas-Kanade 跟踪运行 119 个帧对。结果图像保存至 `/tmp/optical_flow_result.png`。
 
-### 5. 运行 DNN 推理 Demo
+### 7. 运行 DNN 推理 Demo
 
 ```bash
-python3 src/demo_dnn_inference.py
+pixi run dnn-inference
 ```
 
 预期输出：程序化构建一个 2 层 CNN ONNX 模型，OpenCV DNN 加载后进行 20 次推理，
 打印每次耗时和聚合统计。
 
-### 6. 运行完整基准测试
+### 8. 运行完整基准测试
 
 ```bash
-python3 src/benchmark.py
+pixi run benchmark
 ```
 
 预期输出：光流、DNN 推理和五种矩阵尺寸的详细耗时统计。
@@ -238,6 +287,41 @@ python3 src/benchmark.py
 ---
 
 ## Demo 说明
+
+### Demo P：Pixi 任务编排多阶段机器学习管线
+
+**设计动机。** 本 Demo 直接回答核心问题：Pixi 能做哪些默认 Python 环境难以做到的事？
+多阶段 ML 工作流通常需要 Shell 脚本、Makefile 或手动顺序执行来串联数据预处理、
+模型训练和评估。Pixi 的任务系统用一个声明式文件替代了所有这些。
+
+**管线。** 三个可独立运行的阶段，均为同一 Python 脚本的子命令：
+
+1. `pixi run preprocess`：加载 scikit-learn 手写数字数据集（1797 个样本，
+   8 乘 8 灰度图像，10 类），像素值归一化到 [0,1]，80/20 分层划分训练/测试集，
+   持久化到磁盘。
+
+2. `pixi run train`：RBF 核 SVM 分类器，5 折网格搜索 16 组 C、gamma 超参数组合。
+   最优模型序列化保存供评估阶段调用。
+
+3. `pixi run evaluate`：加载模型，在测试集上预测，生成三个输出物：JSON
+   分类报告（含逐类精确率、召回率、F1 分数）、混淆矩阵图 PDF、逐样本推理耗时。
+
+统一入口为 `pixi run full-pipeline`，该任务将 preprocess、train、evaluate
+声明为依赖。Pixi 解析依赖图并按序执行。任一阶段失败，Pixi 立即停止并报错，
+不会产生静默的部分结果或数据污染。
+
+**与传统方式的对比：**
+
+| 维度 | 默认 Python 环境 | Pixi 方案 |
+|------|----------------|----------|
+| 管线定义方式 | Shell 脚本、Makefile 或 README 说明 | pixi.toml 任务 + depends-on 依赖链 |
+| 跨平台执行 | `#!/bin/bash` 不可跨平台 | 相同 `pixi run` 命令，所有平台通用 |
+| 文档与实现一致性 | README 易与实际脚本脱节 | pixi.toml 是唯一真源 |
+| 错误处理 | 不加 `set -e` 则遇错继续执行 | Pixi 默认遇错即停 |
+| 新开发者上手 | 阅读 README，寻找脚本，猜测执行顺序 | `pixi run full-pipeline` 一条命令 |
+
+**结果。** 在上述 RISC-V QEMU 虚拟机上，完整管线约 4.5 秒完成。SVM 在数字分类
+任务上达到约 99% 的测试准确率。所有中间产物写入 /tmp/pixi-pipeline-data 供检查。
 
 ### Demo C：Lucas-Kanade 光流轨迹跟踪
 

@@ -12,6 +12,14 @@
 *.fls
 *.xdv
 
+# Pixi
+pixi.lock
+.pixi/
+
+# Python
+__pycache__/
+*.pyc
+
 # OS files
 Thumbs.db
 .DS_Store

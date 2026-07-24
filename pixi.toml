@@ -1,0 +1,22 @@
+[project]
+name = "pixi-riscv-vision-validation"
+version = "0.1.0"
+description = "Pixi RISC-V validation with computer vision and ML pipeline demos"
+authors = ["Chunxiang Lu"]
+platforms = ["linux-riscv64", "linux-64"]
+
+[tasks]
+preprocess = "python3 src/demo_pixi_ml_pipeline.py preprocess"
+train = "python3 src/demo_pixi_ml_pipeline.py train"
+evaluate = "python3 src/demo_pixi_ml_pipeline.py evaluate"
+full-pipeline = { cmd = "python3 src/demo_pixi_ml_pipeline.py full-pipeline", depends-on = [
+    "preprocess",
+    "train",
+    "evaluate",
+] }
+
+optical-flow = "python3 src/demo_optical_flow.py"
+dnn-inference = "python3 src/demo_dnn_inference.py"
+benchmark = "python3 src/benchmark.py"
+
+check-setup = "echo 'Platform:' && uname -m && pixi --version && python3 --version"
