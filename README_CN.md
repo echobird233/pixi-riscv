@@ -1,6 +1,6 @@
 # Pixi RISC-V 支持验证与计算机视觉应用
 
-[![PDF 报告](https://img.shields.io/badge/报告-PDF-red)](Pixi-RISC-V-报告.pdf)
+[![PDF 报告](https://img.shields.io/badge/报告-PDF-red)](report/Pixi-RISC-V-报告.pdf)
 [![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
 [English Version](README.md)
@@ -110,16 +110,19 @@ Pixi 在 RISC-V 上的支持是真正可用于生产的，还是仅停留在实�
 .
 ├── README.md                    # 英文说明
 ├── README_CN.md                 # 中文说明（本文件）
-├── Pixi-RISC-V-报告.tex          # LaTeX 源码（IEEE 双栏）
-├── Pixi-RISC-V-报告.pdf          # 编译后的技术报告（5 页）
-├── Pixi-RISC-V-实验报告.md        # 原始 Markdown 实验记录
+├── LICENSE                      # MIT 许可证
 ├── .gitignore
-├── LICENSE
-├── fig_pipeline.pdf             # 图 1：实验管线概览
-├── fig_flow.pdf                 # 图 2：光流轨迹跟踪结果
-├── fig_dnn.pdf                  # 图 3：DNN 推理耗时分布
-├── fig_bench.pdf                # 图 4：性能基准汇总
-├── trajectory_data.json         # 角点轨迹原始数据（120 帧）
+├── report/
+│   ├── Pixi-RISC-V-报告.pdf      # 编译后的技术报告（5 页）
+│   ├── Pixi-RISC-V-报告.tex      # LaTeX 源码（IEEE 双栏）
+│   └── Pixi-RISC-V-实验报告.md    # 原始 Markdown 实验记录
+├── figures/
+│   ├── fig_pipeline.pdf         # 图 1：实验管线概览
+│   ├── fig_flow.pdf             # 图 2：光流轨迹跟踪结果
+│   ├── fig_dnn.pdf              # 图 3：DNN 推理耗时分布
+│   └── fig_bench.pdf            # 图 4：性能基准汇总
+├── data/
+│   └── trajectory_data.json     # 角点轨迹原始数据（120 帧）
 └── src/
     ├── demo_optical_flow.py     # Lucas-Kanade 光流 Demo
     ├── demo_dnn_inference.py    # ONNX CNN 分类 Demo

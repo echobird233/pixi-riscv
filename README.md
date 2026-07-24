@@ -1,6 +1,6 @@
 # Pixi RISC-V Validation & Computer Vision Demos
 
-[![PDF Report](https://img.shields.io/badge/Report-PDF-red)](Pixi-RISC-V-报告.pdf)
+[![PDF Report](https://img.shields.io/badge/Report-PDF-red)](report/Pixi-RISC-V-报告.pdf)
 [![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
 [中文版本](README_CN.md)
@@ -130,16 +130,19 @@ below.
 .
 ├── README.md                    # This file (English)
 ├── README_CN.md                 # Chinese version
-├── Pixi-RISC-V-报告.tex          # LaTeX source (IEEE double-column)
-├── Pixi-RISC-V-报告.pdf          # Compiled technical report (5 pages)
-├── Pixi-RISC-V-实验报告.md        # Raw Markdown experiment log
+├── LICENSE                      # MIT license
 ├── .gitignore
-├── LICENSE
-├── fig_pipeline.pdf             # Figure 1: experiment pipeline overview
-├── fig_flow.pdf                 # Figure 2: optical flow tracking results
-├── fig_dnn.pdf                  # Figure 3: DNN inference latency chart
-├── fig_bench.pdf                # Figure 4: performance benchmark summary
-├── trajectory_data.json         # Raw corner trajectory data (120 frames)
+├── report/
+│   ├── Pixi-RISC-V-报告.pdf      # Compiled technical report (5 pages)
+│   ├── Pixi-RISC-V-报告.tex      # LaTeX source (IEEE double-column)
+│   └── Pixi-RISC-V-实验报告.md    # Raw Markdown experiment log
+├── figures/
+│   ├── fig_pipeline.pdf         # Figure 1: experiment pipeline overview
+│   ├── fig_flow.pdf             # Figure 2: optical flow tracking results
+│   ├── fig_dnn.pdf              # Figure 3: DNN inference latency chart
+│   └── fig_bench.pdf            # Figure 4: performance benchmark summary
+├── data/
+│   └── trajectory_data.json     # Raw corner trajectory data (120 frames)
 └── src/
     ├── demo_optical_flow.py     # Lucas-Kanade optical flow demo
     ├── demo_dnn_inference.py    # ONNX CNN classification demo
