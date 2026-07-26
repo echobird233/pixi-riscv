@@ -347,9 +347,9 @@ pixi run full-pipeline
 各阶段也可独立运行，便于调试和增量开发：
 
 ```bash
-pixi run preprocess   # 加载数据、归一化、划分数据集
-pixi run train        # SVM 网格搜索训练
-pixi run evaluate     # 测试集评估与可视化
+pixi run preprocess
+pixi run train
+pixi run evaluate
 ```
 
 ### 6. 运行光流 Demo
